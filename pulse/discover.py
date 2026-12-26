@@ -136,8 +136,9 @@ class Net:
 
     def connect(self, ip, port):
         try:
-            with socket.create_connection((ip, port), self.timeout):
-                return True
+            with socket.create_connection((ip, port), self.timeout) as s:
+                # Scanning our own address, a random local port can connect to itself: not a service.
+                return s.getsockname() != s.getpeername()
         except OSError:
             return False
 

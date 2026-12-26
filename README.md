@@ -331,7 +331,8 @@ Example for an assistant that reads an MCP config file:
 
 - **Read-only.** The token has the PVEAuditor role. Pulse can see the lab but can't change anything.
   Revoke it on its own with `pveum user token remove pulse@pve ct<vmid>`.
-- **It port-scans your guests**, as described above, and only the addresses Proxmox reports for them. Tag
+- **It port-scans your guests**, as described above, plus all TCP ports every 6 hours to notice new ones, and only
+  the addresses Proxmox reports for them. Tag
   a guest `pulse-noscan` to opt it out.
 - **The dashboard is open unless you turn on a sign-in** (see "Who can see the dashboard"). Open, anyone who can
   reach it sees guest names, addresses, services and backup state. Even with a sign-in, prefer your LAN, a VPN

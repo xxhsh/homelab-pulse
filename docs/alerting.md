@@ -17,7 +17,7 @@ every check is toggleable in the settings page.
 | Pulse can't reach Proxmox | The Proxmox API itself (and a separate host never reached since Pulse started) | API health |
 | A guest stops unexpectedly | Every VM/container | Stops correlated against the Proxmox task list, so your own shutdowns don't alert |
 | Guest keeps restarting | Flapping guests | 3 unexplained stops within an hour → one summary alert instead of stop/start pairs |
-| New service appeared | New open ports | Discovery baseline; the first scan seeds silently |
+| A new port opens on a guest | All TCP ports of every guest | Full check every 6 hours, common ports every 5 minutes. The first check is the baseline; a new port must be seen twice, then warns until you press "I expect this" (Settings → Open ports) or it closes |
 | Guest IP changed | DHCP churn | IP baseline per guest; first sight seeds silently |
 | A backup job fails | vzdump jobs | Failed backup tasks |
 | Early warnings | See below | Evaluated every alert poll |

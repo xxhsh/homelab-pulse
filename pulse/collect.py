@@ -15,6 +15,7 @@ import discover
 import early
 import notify as notify_mod
 import overrides as overrides_mod
+import ports as ports_mod
 import probes as probes_mod
 import recipes as recipes_mod
 import settings as settings_mod
@@ -357,32 +358,6 @@ def build_conditions(snap, stopped, tasks, now, flap_hist=None):
     return out
 
 
-def diff_services(store, current, names, now):
-    """Newly-appeared services -> conditions. `current`: {vmid: [(port, product)]} for running
-    guests with fresh scans; `names`: {vmid: (name, node)} for all guests. Persists the baseline
-    in the store; the very first run seeds silently. Stopped guests keep their baseline."""
-    seen = store.get("seen_services")
-    conds, new_seen = [], {}
-    for vmid in sorted(names):
-        key = str(vmid)
-        if vmid in current:
-            cur = sorted([port, product or ""] for port, product in current[vmid])
-            new_seen[key] = cur
-            if seen is not None:
-                old_ports = {p for p, _ in seen.get(key, [])}
-                name, node = names[vmid]
-                for port, product in cur:
-                    if port not in old_ports:
-                        label = f"port {port}" + (f" ({product})" if product else "")
-                        conds.append({"key": f"svc:{vmid}:{port}:new", "kind": "service_appeared",
-                                      "severity": "warning", "title": f"New service on {name}: {label}",
-                                      "target": vmid, "node": node})
-        elif seen and key in seen:
-            new_seen[key] = seen[key]
-    store.put("seen_services", new_seen)
-    return conds
-
-
 def diff_ips(store, current, names, now):
     """Guest IP changes -> conditions. `current`: {vmid: ip or None}; `names`: {vmid: (name, node)}.
     Persists the baseline; first sight seeds silently; stopped guests keep their last IP."""
@@ -412,6 +387,7 @@ class Collector:
     DISCOVERY_TICK, FULL_DISCOVERY, EARLY_DELAY = 15, 300, 45
 
     ALERTS = 15
+    PORTS = 300
     RRD_TTL = {"day": 60, "week": 300, "month": 1800, "year": 7200}
     STORAGE_HIST_EVERY = 1800
 
@@ -450,6 +426,7 @@ class Collector:
         self._probe_wake = threading.Event()   # set when new checks appear, so they're probed at once
         # 1.1: alerts, lasting history, early warnings
         self.store = store or store_mod.Store(":memory:", clock=clock)
+        self.ports_seen = ports_mod.PortWatch(self.store, net)
         self.notifier = notifier
         self.settings_loader = settings_loader or (lambda: settings_mod.load(self.store))
         self.heal = heal            # HealEngine, or None when no heal gate is set up
@@ -637,16 +614,34 @@ class Collector:
                 self.sources["discovery"].update(ok=False, error=self.ov_error)
         if full:
             names = {g["vmid"]: (g["name"], g.get("node")) for g in guests}
-            svc = {g["vmid"]: [(f.port, f.product) for f in self.discoverer.services(g["vmid"])]
-                   for g in guests if g["running"]}
             ips = {g["vmid"]: self.meta.get(g["vmid"], {}).get("ip") for g in guests if g["running"]}
-            new_conds = diff_services(self.store, svc, names, now) + diff_ips(self.store, ips, names, now)
+            new_conds = diff_ips(self.store, ips, names, now)
             with self.cond:
                 self.pending_conds.extend(new_conds)
         if full and self.heal:                  # after the checks are published: this takes a while over SSH
             self.heal.learn([{"check_id": f"{g['vmid']}:{f.port}", "vmid": g["vmid"], "port": f.port,
                               "running": g["running"]}
                              for g in guests if not g.get("host") for f in self.discoverer.services(g["vmid"])])
+
+    def poll_ports(self):
+        """Look for open ports nobody has marked as expected (see ports.py)."""
+        skip = set(self.ov.get("scan", {}).get("ports_remove", ()))
+        for g in list(self.guests):
+            m = self.meta.get(g["vmid"], {})
+            if self._stop.is_set():
+                return
+            if not g["running"] or not m.get("ip") or m.get("tags", {}).get("noscan"):
+                continue
+            known = {f.port: f.product for f in self.discoverer.services(g["vmid"])}
+            events = self.ports_seen.look(g["vmid"], g["name"], m["ip"], known, skip, self.clock())
+            with self.cond:
+                for ev in events:
+                    self._add_event(ev)
+
+    def port_guests(self):
+        """{vmid: (name, node)} of the guests whose ports are watched."""
+        return {g["vmid"]: (g["name"], g.get("node")) for g in list(self.guests)
+                if not self.meta.get(g["vmid"], {}).get("tags", {}).get("noscan")}
 
     def poll_probes(self, pool=None):
         with self.cond:
@@ -682,6 +677,7 @@ class Collector:
             flap = {v: deque(t) for v, t in self.flap_hist.items()}
         conds = build_conditions(snap, dict(self.stopped), self.tasks_raw, now, flap)
         conds += early.evaluate(snap, self.storage_hist, cfg["warnings"], self.early_state, now)
+        conds += self.ports_seen.conditions(self.port_guests())
         with self.cond:
             if self.pending_conds:
                 conds += self.pending_conds
@@ -839,6 +835,18 @@ class Collector:
         with self._alert_lock:
             self.engine.clear(key)
             self.store.save_alerts(self.engine.states)
+
+    def expect_port(self, vmid, port):
+        """The owner recognises a new port: drop its warning now, without a "resolved" message."""
+        if not self.ports_seen.expect(vmid, port):
+            return False
+        key = f"port:{vmid}:{port}"
+        self.clear_alert(key)
+        with self.cond:
+            self.attention = [a for a in self.attention if a["key"] != key]
+            self.version += 1
+            self.cond.notify_all()
+        return True
 
     def _refresh_storage_history(self, snap):
         hist = dict(self.storage_hist)
@@ -1020,6 +1028,8 @@ class Collector:
         threading.Thread(target=self._probe_loop, daemon=True, name="poll_probes").start()
         threading.Thread(target=self._delayed_loop, args=("alerts", self.poll_alerts, self.ALERTS, 5),
                          daemon=True, name="poll_alerts").start()
+        threading.Thread(target=self._delayed_loop, args=("discovery", self.poll_ports, self.PORTS, 90),
+                         daemon=True, name="poll_ports").start()
 
     def _delayed_loop(self, src, step, every, delay):
         if not self._stop.wait(delay):

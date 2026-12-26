@@ -260,6 +260,16 @@
       <div id="warnings"><span class="muted">Loading…</span></div>
     </section>
 
+    <section class="card" id="ports">
+      <h2>Open ports</h2>
+      <p class="sub">Pulse checks every port on your guests and warns you when a new one opens.</p>
+      <div id="portNew"><span class="muted">Loading…</span></div>
+      <details id="portAll" style="margin-top:8px">
+        <summary>Show the ports you expect</summary>
+        <div id="portExpected"></div>
+      </details>
+    </section>
+
     <section class="card">
       <h2>Silenced</h2>
       <p class="sub">Things you've muted. They still get checked — you just don't hear about them.</p>
@@ -471,7 +481,7 @@ const KINDS = [
   ["gateway_down", "Gateway not answering", "Problems"],
   ["dns_broken", "Lab DNS not resolving", "Problems"],
   ["guest_flapping", "Guest keeps restarting", "Problems"],
-  ["service_appeared", "New service appeared", "Problems"],
+  ["service_appeared", "A new port opens on a guest", "Problems"],
   ["ip_changed", "Guest IP changed", "Problems"],
 ];
 const WARN = {
@@ -750,6 +760,25 @@ async function loadState() {
     await api("POST", "/api/mutes", { target: b.dataset.mute, minutes: 480 }); loadMutes(); loadState();
   });
   renderStatusStrip();
+}
+
+/* ---------- open ports ---------- */
+async function loadPorts() {
+  const r = await api("GET", "/api/ports"); if (!r.ok) return;
+  const gs = r.data.guests, fresh = gs.flatMap((g) => g.new.map((p) => ({ ...p, guest: g.guest, name: g.name })));
+  $("portNew").innerHTML = fresh.map((p, i) => `<div class="rowline"><div class="grow">
+      <div class="t">${esc(p.name)} · port ${p.port}</div><div class="d">${esc(p.product)} · opened ${ago(p.since)}</div></div>
+      <button data-expect="${i}">I expect this</button></div>`).join("")
+    || `<span class="muted small">${gs.length ? "Nothing new. Every open port is one you expect." : "The first check hasn't finished yet."}</span>`;
+  $("portNew").querySelectorAll("[data-expect]").forEach((b) => b.onclick = async () => {
+    const p = fresh[+b.dataset.expect]; b.disabled = true;
+    const res = await api("POST", "/api/ports/expect", { guest: p.guest, port: p.port });
+    toast(res.ok ? "Noted ✓" : res.data.error || "That didn't work", !res.ok);
+    loadPorts(); loadState();
+  });
+  $("portAll").hidden = !gs.length;
+  $("portExpected").innerHTML = gs.map((g) => `<div class="rowline"><div class="grow"><div class="t">${esc(g.name)}</div>
+    <div class="d">${esc(g.expected.join(", ")) || "none"}</div></div></div>`).join("");
 }
 
 /* ---------- mutes ---------- */
@@ -1127,12 +1156,12 @@ async function start() {
   if (!s.signed_in) { showLogin(); return; }
   const r = await api("GET", "/api/settings"); if (!r.ok) return;
   $("login").hidden = true; $("app").hidden = false; $("signout").hidden = false;
-  fill(r.data.settings); loadState(); loadMutes(); loadDeliveries(); loadHeal(); loadAccess(); loadHosts(); loadUpdates();
+  fill(r.data.settings); loadState(); loadPorts(); loadMutes(); loadDeliveries(); loadHeal(); loadAccess(); loadHosts(); loadUpdates();
   renderMuteAdd();
   if (location.hash && $(location.hash.slice(1))) setTimeout(() => $(location.hash.slice(1)).scrollIntoView({ block: "start" }), 300);
 }
 start();
-setInterval(() => { if (!$("app").hidden) { loadState(); loadDeliveries(); loadHeal(); } }, 30000);
+setInterval(() => { if (!$("app").hidden) { loadState(); loadPorts(); loadDeliveries(); loadHeal(); } }, 30000);
 </script>
 </body>
 </html>

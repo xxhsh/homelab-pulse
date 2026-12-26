@@ -49,7 +49,7 @@ log = logging.getLogger("pulse")
 MAX_BODY = 64 * 1024
 HEALTH_SOURCES = ("pve", "probes", "discovery")
 COOKIE = "pulse_session"
-MUTE_TARGET = re.compile(r"(check|guest|node|warn|backup|source):[\w.:/@-]{1,120}")
+MUTE_TARGET = re.compile(r"(check|guest|node|warn|backup|source|port):[\w.:/@-]{1,120}")
 
 
 def _read_secret(path):
@@ -343,6 +343,12 @@ def make_handler(collector):
                     raise _HttpError(400, "minutes must be 1 to 43200")
                 st.add_mute(target, collector.clock() + minutes * 60 if minutes else None, bool(b.get("until_recovered")))
                 return self._send(200, {"ok": True})
+            if path == "/api/ports/expect":
+                b = self._body()
+                guest, port = b.get("guest"), b.get("port")
+                if type(guest) is not int or type(port) is not int or not collector.expect_port(guest, port):
+                    raise _HttpError(400, "no such new port")
+                return self._send(200, {"ok": True})
             if path == "/api/password":
                 b = self._body()
                 if not auth.verify_password(str(b.get("current", "")), st.get("admin")):
@@ -452,6 +458,8 @@ def make_handler(collector):
             self._need_session()
             if path == "/api/settings":
                 return self._send(200, {"settings": settings_mod.mask(settings_mod.load(st)), "demo": demo_mode})
+            if path == "/api/ports":
+                return self._send(200, {"guests": collector.ports_seen.view(collector.port_guests())})
             if path == "/api/deliveries":
                 return self._send(200, {"deliveries": st.deliveries()})
             if path == "/api/access":
@@ -471,7 +479,8 @@ def make_handler(collector):
             path, _, query = self.path.partition("?")
             if path == "/mcp":                    # Streamable HTTP without the optional SSE stream
                 return self._send(405, {"error": "POST JSON-RPC to /mcp"})
-            if path in ("/api/settings", "/api/deliveries", "/api/mutes", "/api/access", "/api/hosts", "/api/update"):
+            if path in ("/api/settings", "/api/deliveries", "/api/mutes", "/api/access", "/api/hosts", "/api/update",
+                        "/api/ports"):
                 return self._get_admin(path)
             if path == "/api/heal":
                 self._need_session()

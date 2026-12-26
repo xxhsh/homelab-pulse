@@ -9,7 +9,8 @@ import re
 import time
 from dataclasses import dataclass, field
 
-IMMEDIATE = {"node_offline", "guest_stopped", "backup_failed", "warning"}
+IMMEDIATE = {"node_offline", "guest_stopped", "backup_failed", "warning", "service_appeared", "ip_changed"}
+ONE_SHOT = {"ip_changed"}      # something that happened, not something that lasts: there is no recovery
 API_DELAY_S = 120
 MAX_LINES = 10
 RANK = {"critical": 3, "warning": 2, "info": 1}
@@ -173,6 +174,8 @@ class AlertEngine:
                 continue                                  # checks may not be rediscovered yet
             del self.states[key]
             self.recovered.add(key)
+            if st["kind"] in ONE_SHOT:
+                continue
             self._event(st, key, "resolve", now)
             if st["sent"] and cfg["send_recovery"] and not self._muted(key, st, mutes):
                 items.append(self._item(st, key, "resolve", now))
