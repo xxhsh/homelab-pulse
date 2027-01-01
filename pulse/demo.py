@@ -86,6 +86,9 @@ class DemoNet(Net):
     def fingerprint(self, ip, port, dns_port=None):
         return next(f for f in SERVICES[ip] if f.port == port)
 
+    def signin(self, ip, port, tls, path="/"):
+        return "open" if self.fingerprint(ip, port).product in ("nginx", "Ollama", "Frigate") else "asks"
+
     def probe(self, spec):
         now = self.clock()
         if (spec.get("id") == OUTAGE_CHECK and OUTAGE_FROM <= now % OUTAGE_CYCLE < OUTAGE_TO

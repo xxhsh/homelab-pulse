@@ -19,6 +19,7 @@ import ports as ports_mod
 import probes as probes_mod
 import recipes as recipes_mod
 import settings as settings_mod
+import signin as signin_mod
 import sources
 import store as store_mod
 import updates as updates_mod
@@ -427,6 +428,7 @@ class Collector:
         # 1.1: alerts, lasting history, early warnings
         self.store = store or store_mod.Store(":memory:", clock=clock)
         self.ports_seen = ports_mod.PortWatch(self.store, net)
+        self.signins = signin_mod.SigninWatch(self.store, net)
         self.notifier = notifier
         self.settings_loader = settings_loader or (lambda: settings_mod.load(self.store))
         self.heal = heal            # HealEngine, or None when no heal gate is set up
@@ -638,8 +640,23 @@ class Collector:
                 for ev in events:
                     self._add_event(ev)
 
+    def poll_signins(self):
+        """Check that pages which ask for a sign-in still do (see signin.py)."""
+        skip = set(self.ov.get("scan", {}).get("ports_remove", ()))
+        for g in list(self.guests):
+            m = self.meta.get(g["vmid"], {})
+            if self._stop.is_set():
+                return
+            if not g["running"] or not m.get("ip") or m.get("tags", {}).get("noscan"):
+                continue
+            events = self.signins.look(g["vmid"], g["name"], m["ip"], self.discoverer.services(g["vmid"]),
+                                       self.ports_seen.ports(g["vmid"]) - skip, self.clock())
+            with self.cond:
+                for ev in events:
+                    self._add_event(ev)
+
     def port_guests(self):
-        """{vmid: (name, node)} of the guests whose ports are watched."""
+        """{vmid: (name, node)} of the guests whose ports and pages are watched."""
         return {g["vmid"]: (g["name"], g.get("node")) for g in list(self.guests)
                 if not self.meta.get(g["vmid"], {}).get("tags", {}).get("noscan")}
 
@@ -678,6 +695,7 @@ class Collector:
         conds = build_conditions(snap, dict(self.stopped), self.tasks_raw, now, flap)
         conds += early.evaluate(snap, self.storage_hist, cfg["warnings"], self.early_state, now)
         conds += self.ports_seen.conditions(self.port_guests())
+        conds += self.signins.conditions(self.port_guests())
         with self.cond:
             if self.pending_conds:
                 conds += self.pending_conds
@@ -838,9 +856,13 @@ class Collector:
 
     def expect_port(self, vmid, port):
         """The owner recognises a new port: drop its warning now, without a "resolved" message."""
-        if not self.ports_seen.expect(vmid, port):
-            return False
-        key = f"port:{vmid}:{port}"
+        return self.ports_seen.expect(vmid, port) and self._drop_warning(f"port:{vmid}:{port}")
+
+    def expect_signin(self, vmid, port):
+        """The owner turned this page's sign-in off on purpose."""
+        return self.signins.expect(vmid, port) and self._drop_warning(f"signin:{vmid}:{port}")
+
+    def _drop_warning(self, key):
         self.clear_alert(key)
         with self.cond:
             self.attention = [a for a in self.attention if a["key"] != key]
@@ -1030,6 +1052,8 @@ class Collector:
                          daemon=True, name="poll_alerts").start()
         threading.Thread(target=self._delayed_loop, args=("discovery", self.poll_ports, self.PORTS, 90),
                          daemon=True, name="poll_ports").start()
+        threading.Thread(target=self._delayed_loop, args=("discovery", self.poll_signins, self.PORTS, 180),
+                         daemon=True, name="poll_signins").start()
 
     def _delayed_loop(self, src, step, every, delay):
         if not self._stop.wait(delay):

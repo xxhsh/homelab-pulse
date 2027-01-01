@@ -14,6 +14,7 @@ import ssl
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from urllib.parse import urljoin, urlsplit
 
 import catalog
 import probes
@@ -24,6 +25,9 @@ MISSES_TO_DROP = 2           # a service must be missing from 2 scans in a row b
 MAX_TEXT = 80                # strings taken from scanned services are capped
 GENERIC_TITLE = re.compile(r"(?i)^\s*(log ?in|sign ?in|login page|welcome|home|index( of .*)?|dashboard|untitled|"
                            r"redirect(ing)?.*|loading.*|404.*|403.*|401.*|error.*)\s*$")
+LOGIN_PATH = re.compile(r"(?i)log-?in|sign-?in|/auth(?![a-z])|/sso(?![a-z])|oauth")
+LOGIN_HOST = re.compile(r"(?i)(auth|login|sso|id)[\w-]*\.")
+PASSWORD_FIELD = re.compile(r"""(?i)<input[^>]*type\s*=\s*["']?password""")
 SKIP_IFACE = re.compile(r"^(lo|docker|br-|veth|virbr|cni|flannel|cali|tailscale|wg|zt|tun)")
 
 
@@ -216,6 +220,40 @@ class Net:
         nxt["server"] = nxt["server"] or resp["server"]
         return nxt
 
+    def signin(self, ip, port, tls, path="/"):
+        """Does this page ask for a sign-in? "asks", "open", "down" (nothing listens) or None (can't
+        tell). Plain GETs, following a few redirects on the same host; no password is ever sent."""
+        ctx = probes.insecure_context() if tls else None
+        for _ in range(4):
+            try:
+                raw = socket.create_connection((ip, port), self.fp_timeout)
+            except ConnectionRefusedError:
+                return "down"
+            except OSError:
+                return None
+            try:
+                with raw, (ctx.wrap_socket(raw, server_hostname=None) if ctx else raw) as s:
+                    r = self._http(s, ip, port, path)
+            except OSError:
+                return None
+            if r is None:
+                return None
+            if r["status"] in (401, 403):
+                return "asks"
+            if 200 <= r["status"] < 300:
+                return "asks" if r["password"] else "open"
+            if r["status"] not in (301, 302, 303, 307, 308) or not r["location"]:
+                return None
+            to = urlsplit(urljoin(f"{'https' if tls else 'http'}://{ip}:{port}{path}", r["location"]))
+            if to.scheme == "https" and not tls and to.hostname == ip:
+                return None                      # only sends you on to its https address, watched there
+            if LOGIN_PATH.search(to.path) or LOGIN_HOST.match(to.hostname or ""):
+                return "asks"
+            if to.hostname != ip or (to.port or (443 if tls else 80)) != port:
+                return None
+            path = (to.path or "/") + (f"?{to.query}" if to.query else "")
+        return None
+
     def _http(self, s, ip, port, path):
         """Minimal HTTP/1.0 GET on an open socket; None if the answer isn't HTTP."""
         s.sendall(f"GET {path} HTTP/1.0\r\nHost: {ip}:{port}\r\nUser-Agent: homelab-pulse\r\n"
@@ -244,7 +282,8 @@ class Net:
         text = body.decode("utf-8", "replace")
         m = re.search(r"<title[^>]*>(.*?)</title>", text, re.I | re.S)
         return {"status": status, "server": _clean(hdrs.get("server")), "location": hdrs.get("location"),
-                "title": _clean(m.group(1)) if m else None, "body": re.sub(r"<[^>]+>", " ", text[:4000])}
+                "title": _clean(m.group(1)) if m else None, "password": bool(PASSWORD_FIELD.search(text)),
+                "body": re.sub(r"<[^>]+>", " ", text[:4000])}
 
     def _http_finding(self, port, kind, resp, scheme, **extra):
         blob = (f"title: {resp['title'] or ''} server: {resp['server'] or ''} location: {resp['location'] or ''} "

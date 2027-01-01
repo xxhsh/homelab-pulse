@@ -14,6 +14,10 @@ NO_HTTP = {21, 22, 1883, 5432, 6379}
 # Shown on the guest but not health-checked every 15 s (each check is a login-less connection that
 # sshd logs; an explicit check in overrides.json still works).
 QUIET = {"SSH"}
+# Apps whose first page looks the same with and without a sign-in: the address that does tell (it answers
+# 401 while the sign-in is on), or None when there is none, so an open first page proves nothing. Never
+# ask Home Assistant's API: it reports every unauthenticated request to its owner as a failed login.
+SIGNIN = {"Uptime Kuma": "/metrics", "Eejit": "/api/categories", "Home Assistant": None}
 
 # Glyph names the UI knows (static/index.html GLYPH table).
 ICONS = {"camera", "shield", "doc", "home", "globe", "spark", "flask", "key", "chat", "brain", "pulse", "box",
@@ -37,6 +41,7 @@ RULES = [
     (r"grafana", "Grafana", "chart", None),
     (r"prometheus", "Prometheus", "chart", None),
     (r"uptime kuma", "Uptime Kuma", "pulse", None),
+    (r"title: eejit", "Eejit", "chart", None),
     (r"portainer", "Portainer", "cube", None),
     (r"nginx proxy manager", "Nginx Proxy Manager", "globe", None),
     (r"traefik", "Traefik", "globe", None),

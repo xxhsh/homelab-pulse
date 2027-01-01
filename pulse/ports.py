@@ -110,6 +110,12 @@ class PortWatch:
             self._save()
             return True
 
+    def ports(self, key):
+        """Every port known on this guest."""
+        with self.lock:
+            g = self.state.get(str(key), {})
+            return set(g.get("expected", ())) | {int(p) for p in g.get("new", {})}
+
     def conditions(self, guests):
         """Confirmed new ports as alert conditions. `guests`: {vmid: (name, node)}."""
         out = []

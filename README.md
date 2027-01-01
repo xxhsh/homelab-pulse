@@ -334,6 +334,8 @@ Example for an assistant that reads an MCP config file:
 - **It port-scans your guests**, as described above, plus all TCP ports every 6 hours to notice new ones, and only
   the addresses Proxmox reports for them. Tag
   a guest `pulse-noscan` to opt it out.
+- **It checks sign-ins without trying any.** Every 5 minutes each web page on your guests gets a plain GET, to
+  notice one that stops asking for a sign-in. No password is ever sent.
 - **The dashboard is open unless you turn on a sign-in** (see "Who can see the dashboard"). Open, anyone who can
   reach it sees guest names, addresses, services and backup state. Even with a sign-in, prefer your LAN, a VPN
   such as Tailscale, or a login proxy over exposing Pulse to the internet directly.

@@ -27,7 +27,7 @@ DEFAULTS = {
         "kinds": {"service_down": True, "node_offline": True, "api_down": True, "guest_stopped": True,
                   "backup_failed": True, "warning": True, "net_down": True, "gateway_down": True,
                   "dns_broken": True, "guest_flapping": True,
-                  "service_appeared": True, "ip_changed": True},
+                  "service_appeared": True, "ip_changed": True, "signin_gone": True},
         "quiet": {"enabled": False, "start": "23:00", "end": "07:00", "critical_too": False},
     },
     "warnings": {

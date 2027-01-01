@@ -270,6 +270,16 @@
       </details>
     </section>
 
+    <section class="card" id="signins">
+      <h2>Sign-ins</h2>
+      <p class="sub">Pulse warns you when a page that asks for a sign-in stops asking. It never tries a password.</p>
+      <div id="signinGone"><span class="muted">Loading…</span></div>
+      <details id="signinAll" style="margin-top:8px">
+        <summary>Show every page</summary>
+        <div id="signinPages"></div>
+      </details>
+    </section>
+
     <section class="card">
       <h2>Silenced</h2>
       <p class="sub">Things you've muted. They still get checked — you just don't hear about them.</p>
@@ -483,6 +493,7 @@ const KINDS = [
   ["guest_flapping", "Guest keeps restarting", "Problems"],
   ["service_appeared", "A new port opens on a guest", "Problems"],
   ["ip_changed", "Guest IP changed", "Problems"],
+  ["signin_gone", "A page stops asking for a sign-in", "Problems"],
 ];
 const WARN = {
   storage_full: ["Storage filling up", [["warn_days", "warn when full within (days)"], ["crit_days", "critical when full within (days)"], ["warn_pct", "or above (%)"], ["crit_pct", "critical above (%)"]]],
@@ -779,6 +790,33 @@ async function loadPorts() {
   $("portAll").hidden = !gs.length;
   $("portExpected").innerHTML = gs.map((g) => `<div class="rowline"><div class="grow"><div class="t">${esc(g.name)}</div>
     <div class="d">${esc(g.expected.join(", ")) || "none"}</div></div></div>`).join("");
+}
+
+/* ---------- sign-ins ---------- */
+const plainNote = (p) => p.https ? "" : p.https_port ? ` · not encrypted here, use https on port ${p.https_port}`
+  : " · not encrypted (http)";
+const SIGNIN_TEXT = {
+  asks: (p) => "Asks for a sign-in" + plainNote(p),
+  gone: () => "No longer asks for a sign-in",
+  open: () => "No sign-in seen. Some apps only ask once the page has loaded.",
+  unknown: (p) => "Pulse can't see from outside whether it asks" + plainNote(p),
+};
+async function loadSignins() {
+  const r = await api("GET", "/api/signins"); if (!r.ok) return;
+  const ps = r.data.pages, gone = ps.filter((p) => p.status === "gone"), asks = ps.filter((p) => p.status === "asks").length;
+  $("signinGone").innerHTML = gone.map((p, i) => `<div class="rowline"><div class="grow">
+      <div class="t">${esc(p.product)} on ${esc(p.name)}</div><div class="d">Port ${p.port} opens without a sign-in · since ${ago(p.since)}</div></div>
+      <button data-open="${i}">I expect this</button></div>`).join("")
+    || `<span class="muted small">${!ps.length ? "The first check hasn't finished yet." : asks ? `All good. ${asks} page${asks === 1 ? " asks" : "s ask"} for a sign-in.` : "No page asks for a sign-in."}</span>`;
+  $("signinGone").querySelectorAll("[data-open]").forEach((b) => b.onclick = async () => {
+    const p = gone[+b.dataset.open]; b.disabled = true;
+    const res = await api("POST", "/api/signins/expect", { guest: p.guest, port: p.port });
+    toast(res.ok ? "Noted ✓" : res.data.error || "That didn't work", !res.ok);
+    loadSignins(); loadState();
+  });
+  $("signinAll").hidden = !ps.length;
+  $("signinPages").innerHTML = ps.map((p) => `<div class="rowline"><div class="grow"><div class="t">${esc(p.product)} <span class="muted">· ${esc(p.name)}, port ${p.port}</span></div>
+    <div class="d">${SIGNIN_TEXT[p.status](p)}</div></div></div>`).join("");
 }
 
 /* ---------- mutes ---------- */
@@ -1156,12 +1194,12 @@ async function start() {
   if (!s.signed_in) { showLogin(); return; }
   const r = await api("GET", "/api/settings"); if (!r.ok) return;
   $("login").hidden = true; $("app").hidden = false; $("signout").hidden = false;
-  fill(r.data.settings); loadState(); loadPorts(); loadMutes(); loadDeliveries(); loadHeal(); loadAccess(); loadHosts(); loadUpdates();
+  fill(r.data.settings); loadState(); loadPorts(); loadSignins(); loadMutes(); loadDeliveries(); loadHeal(); loadAccess(); loadHosts(); loadUpdates();
   renderMuteAdd();
   if (location.hash && $(location.hash.slice(1))) setTimeout(() => $(location.hash.slice(1)).scrollIntoView({ block: "start" }), 300);
 }
 start();
-setInterval(() => { if (!$("app").hidden) { loadState(); loadPorts(); loadDeliveries(); loadHeal(); } }, 30000);
+setInterval(() => { if (!$("app").hidden) { loadState(); loadPorts(); loadSignins(); loadDeliveries(); loadHeal(); } }, 30000);
 </script>
 </body>
 </html>

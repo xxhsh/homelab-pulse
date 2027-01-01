@@ -18,6 +18,7 @@ every check is toggleable in the settings page.
 | A guest stops unexpectedly | Every VM/container | Stops correlated against the Proxmox task list, so your own shutdowns don't alert |
 | Guest keeps restarting | Flapping guests | 3 unexplained stops within an hour → one summary alert instead of stop/start pairs |
 | A new port opens on a guest | All TCP ports of every guest | Full check every 6 hours, common ports every 5 minutes. The first check is the baseline; a new port must be seen twice, then warns until you press "I expect this" (Settings → Open ports) or it closes |
+| A page stops asking for a sign-in | Every web page on your guests | One plain GET per page every 5 minutes, never a password. A page that asked for a sign-in and then opens without one twice in a row warns until it asks again or you press "I expect this" (Settings → Sign-ins). Apps that only ask once their page has loaded can't be judged, except the ones Pulse knows an address for |
 | Guest IP changed | DHCP churn | IP baseline per guest; first sight seeds silently |
 | A backup job fails | vzdump jobs | Failed backup tasks |
 | Early warnings | See below | Evaluated every alert poll |

@@ -9,7 +9,8 @@ import re
 import time
 from dataclasses import dataclass, field
 
-IMMEDIATE = {"node_offline", "guest_stopped", "backup_failed", "warning", "service_appeared", "ip_changed"}
+IMMEDIATE = {"node_offline", "guest_stopped", "backup_failed", "warning", "service_appeared", "ip_changed",
+             "signin_gone"}
 ONE_SHOT = {"ip_changed"}      # something that happened, not something that lasts: there is no recovery
 API_DELAY_S = 120
 MAX_LINES = 10
@@ -232,6 +233,8 @@ class AlertEngine:
         severity = max((it["severity"] for it in items), key=RANK.get)
 
         def line(it):
+            if it["state"] == "resolve" and it["kind"] in ("service_appeared", "signin_gone"):
+                return f"Resolved: {it['title']} (after {duration(it['duration'])})"   # nothing was gone: not "back"
             if it["state"] == "resolve":
                 subject = re.sub(r" (is down|is offline|stopped unexpectedly)$", "", it["title"])
                 return f"{subject} is back after {duration(it['duration'])}" + (f" ({it['note']})" if it.get("note") else "")
